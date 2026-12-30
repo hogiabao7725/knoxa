@@ -1,0 +1,23 @@
+# Local reference repos & private docs (not committed to main repo)
+references/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Large datasets & ML artifacts
+datasets/raw/
+datasets/train/
+*.pt
+*.onnx
+*.pkl
+*.joblib
