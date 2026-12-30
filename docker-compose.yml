@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    container_name: knoxa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-knoxa}
+      POSTGRES_USER: ${POSTGRES_USER:-knoxa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-knoxa_dev_password}
+    ports:
+      - "${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - knoxa_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-knoxa} -d ${POSTGRES_DB:-knoxa}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  knoxa_postgres_data:
