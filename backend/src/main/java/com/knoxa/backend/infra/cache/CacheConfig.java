@@ -1,4 +1,4 @@
-package com.knoxa.backend.infra.config;
+package com.knoxa.backend.infra.cache;
 
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Configuration;
