@@ -5,6 +5,8 @@ import jakarta.validation.ConstraintViolationException;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -62,6 +64,19 @@ public class GlobalExceptionHandler {
 	})
 	public ResponseEntity<ApiErrorResponse> handleBadRequest() {
 		return buildResponse(ErrorCode.INVALID_REQUEST);
+	}
+
+	// ==================================
+	// Security Exceptions
+	// ==================================
+	@ExceptionHandler(AuthenticationException.class)
+	public ResponseEntity<ApiErrorResponse> handleAuthenticationException() {
+		return buildResponse(ErrorCode.UNAUTHORIZED);
+	}
+
+	@ExceptionHandler(AccessDeniedException.class)
+	public ResponseEntity<ApiErrorResponse> handleAccessDeniedException() {
+		return buildResponse(ErrorCode.FORBIDDEN);
 	}
 
 	// ==================================
