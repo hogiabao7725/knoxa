@@ -56,6 +56,9 @@ dependencies {
 	testCompileOnly("org.projectlombok:lombok")
 	testAnnotationProcessor("org.projectlombok:lombok")
 
+	// Architecture tests
+	testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
+
 	// Test platform
 	testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
