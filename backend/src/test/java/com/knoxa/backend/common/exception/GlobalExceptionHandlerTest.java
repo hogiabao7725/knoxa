@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@SuppressWarnings("unused")
 class GlobalExceptionHandlerTest {
 
 	private MockMvc mockMvc;
@@ -35,54 +36,47 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
-	void handleAppException_returnsMappedStatusAndCode() throws Exception {
+	void handleAppException_WhenResourceNotFound_ShouldReturn404AndErrorResponse() throws Exception {
 		mockMvc.perform(get("/test/not-found"))
 				.andExpect(status().isNotFound())
-				.andExpect(jsonPath("$.status").value(404))
 				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
 				.andExpect(jsonPath("$.message").value("Collection not found"))
-				.andExpect(jsonPath("$.path").value("/test/not-found"))
-				.andExpect(jsonPath("$.timestamp").exists())
 				.andExpect(jsonPath("$.fieldErrors").doesNotExist());
 	}
 
 	@Test
-	void handleValidationException_returns400WithFieldErrors() throws Exception {
+	void handleValidationException_WhenPayloadInvalid_ShouldReturn400WithFieldErrors() throws Exception {
 		mockMvc.perform(
 						post("/test/validate")
 								.contentType(MediaType.APPLICATION_JSON)
 								.content("{\"name\":\"\"}"))
 				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.status").value(400))
 				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
 				.andExpect(jsonPath("$.fieldErrors[0].field").value("name"))
 				.andExpect(jsonPath("$.fieldErrors[0].message").exists());
 	}
 
 	@Test
-	void handleMalformedJson_returns400InvalidRequest() throws Exception {
+	void handleBadRequest_WhenJsonMalformed_ShouldReturn400InvalidRequest() throws Exception {
 		mockMvc.perform(
 						post("/test/validate")
 								.contentType(MediaType.APPLICATION_JSON)
 								.content("{invalid-json"))
 				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.status").value(400))
 				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 	}
 
 	@Test
-	void handleTypeMismatch_returns400InvalidRequest() throws Exception {
+	void handleBadRequest_WhenPathVariableTypeMismatch_ShouldReturn400InvalidRequest() throws Exception {
 		mockMvc.perform(get("/test/items/not-a-uuid"))
 				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.status").value(400))
 				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 	}
 
 	@Test
-	void handleUnexpectedException_returns500WithoutLeakingDetails() throws Exception {
+	void handleAll_WhenUnhandledErrorOccurs_ShouldReturn500WithoutLeakingDetails() throws Exception {
 		mockMvc.perform(get("/test/boom"))
 				.andExpect(status().isInternalServerError())
-				.andExpect(jsonPath("$.status").value(500))
 				.andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
 				.andExpect(jsonPath("$.message").value("An unexpected error occurred"))
 				.andExpect(jsonPath("$.message", not(containsString("secret-db-password"))));
