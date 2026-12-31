@@ -87,6 +87,28 @@ class AuthControllerTest {
 	}
 
 	@Test
+	void register_WhenPasswordExceeds72Utf8Bytes_ShouldReturn400WithFieldError() throws Exception {
+		String nonAsciiPassword = "é".repeat(37); // 37 chars = 74 UTF-8 bytes
+
+		mockMvc.perform(
+						post("/auth/register")
+								.contentType(MediaType.APPLICATION_JSON)
+								.content(
+										"""
+										{
+										  "email": "alice@example.com",
+										  "password": "%s",
+										  "displayName": "Alice"
+										}
+										"""
+												.formatted(nonAsciiPassword)))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+				.andExpect(jsonPath("$.fieldErrors[0].field").value("password"))
+				.andExpect(jsonPath("$.fieldErrors[0].message").value("Password must not exceed 72 bytes"));
+	}
+
+	@Test
 	void login_WhenRequestValid_ShouldReturn200AndAuthResponse() throws Exception {
 		UUID userId = UUID.randomUUID();
 		AuthResponse response =
