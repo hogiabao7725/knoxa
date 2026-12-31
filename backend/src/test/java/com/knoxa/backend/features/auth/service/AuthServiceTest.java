@@ -1,0 +1,246 @@
+package com.knoxa.backend.features.auth.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.knoxa.backend.common.exception.AppException;
+import com.knoxa.backend.common.exception.ErrorCode;
+import com.knoxa.backend.common.security.Role;
+import com.knoxa.backend.features.auth.dto.request.LoginRequest;
+import com.knoxa.backend.features.auth.dto.request.RegisterRequest;
+import com.knoxa.backend.features.auth.dto.response.AuthResponse;
+import com.knoxa.backend.features.auth.entity.User;
+import com.knoxa.backend.features.auth.entity.UserStatus;
+import com.knoxa.backend.features.auth.repository.UserRepository;
+import com.knoxa.backend.infra.security.jwt.JwtService;
+import java.sql.SQLException;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+@ExtendWith(MockitoExtension.class)
+class AuthServiceTest {
+
+	@Mock private UserRepository userRepository;
+	@Mock private PasswordEncoder passwordEncoder;
+	@Mock private JwtService jwtService;
+
+	private AuthService authService;
+
+	@BeforeEach
+	void setUp() {
+		authService = new AuthService(userRepository, passwordEncoder, jwtService);
+	}
+
+	@Test
+	void register_WhenInputValid_ShouldNormalizeGenerateUsernameAndReturnAuthResponse() {
+		UUID savedId = UUID.randomUUID();
+		RegisterRequest request =
+				new RegisterRequest("  Alice@Example.com  ", "password123", "  Alice Nguyen  ");
+
+		when(userRepository.existsByEmailIgnoreCase("alice@example.com")).thenReturn(false);
+		when(passwordEncoder.encode("password123")).thenReturn("hashed-pass");
+		stubSaveAssigningId(savedId);
+		when(jwtService.generateAccessToken(savedId, Role.USER)).thenReturn("jwt-token");
+
+		AuthResponse response = authService.register(request);
+
+		ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+		verify(userRepository).saveAndFlush(userCaptor.capture());
+		User unsaved = userCaptor.getValue();
+
+		assertThat(unsaved.getId()).isNull();
+		assertThat(unsaved.getEmail()).isEqualTo("alice@example.com");
+		assertThat(unsaved.getUsername()).matches("^alice_[a-z0-9]{6}$");
+		assertThat(unsaved.getPasswordHash()).isEqualTo("hashed-pass");
+		assertThat(unsaved.getDisplayName()).isEqualTo("Alice Nguyen");
+		assertThat(unsaved.getRole()).isEqualTo(Role.USER);
+		assertThat(unsaved.getStatus()).isEqualTo(UserStatus.ACTIVE);
+
+		verify(jwtService).generateAccessToken(savedId, Role.USER);
+		assertThat(response.accessToken()).isEqualTo("jwt-token");
+		assertThat(response.user().id()).isEqualTo(savedId);
+		assertThat(response.user().email()).isEqualTo("alice@example.com");
+		assertThat(response.user().username()).isEqualTo(unsaved.getUsername());
+		assertThat(response.user().displayName()).isEqualTo("Alice Nguyen");
+		assertThat(response.user().role()).isEqualTo(Role.USER);
+	}
+
+	@Test
+	void register_WhenEmailPrefixTooShort_ShouldFallbackToDefaultUsernamePrefix() {
+		UUID savedId = UUID.randomUUID();
+		RegisterRequest request = new RegisterRequest("a+@example.com", "password123", "Alice");
+
+		when(userRepository.existsByEmailIgnoreCase("a+@example.com")).thenReturn(false);
+		when(passwordEncoder.encode("password123")).thenReturn("hashed-pass");
+		stubSaveAssigningId(savedId);
+		when(jwtService.generateAccessToken(savedId, Role.USER)).thenReturn("jwt-token");
+
+		AuthResponse response = authService.register(request);
+
+		assertThat(response.user().username()).matches("^user_[a-z0-9]{6}$");
+	}
+
+	@Test
+	void register_WhenEmailAlreadyExists_ShouldThrowAuthEmailExists() {
+		RegisterRequest request = new RegisterRequest("alice@example.com", "password123", "Alice");
+		when(userRepository.existsByEmailIgnoreCase("alice@example.com")).thenReturn(true);
+
+		assertThatThrownBy(() -> authService.register(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_EMAIL_EXISTS);
+
+		verify(passwordEncoder, never()).encode(any());
+		verify(userRepository, never()).saveAndFlush(any());
+		verify(jwtService, never()).generateAccessToken(any(), any());
+	}
+
+	@Test
+	void register_WhenConcurrentEmailConflict_ShouldMapToAuthEmailExists() {
+		RegisterRequest request = new RegisterRequest("alice@example.com", "password123", "Alice");
+		SQLException psqlException =
+				new SQLException("duplicate key value violates unique constraint \"uq_users_email_lower\"");
+		DataIntegrityViolationException springException =
+				new DataIntegrityViolationException("constraint violation", psqlException);
+
+		when(userRepository.existsByEmailIgnoreCase("alice@example.com")).thenReturn(false);
+		when(passwordEncoder.encode("password123")).thenReturn("hashed-pass");
+		when(userRepository.saveAndFlush(any(User.class))).thenThrow(springException);
+
+		assertThatThrownBy(() -> authService.register(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_EMAIL_EXISTS);
+	}
+
+	@Test
+	void register_WhenUnknownDataIntegrityViolation_ShouldRethrowOriginalException() {
+		RegisterRequest request = new RegisterRequest("alice@example.com", "password123", "Alice");
+		DataIntegrityViolationException unknownException =
+				new DataIntegrityViolationException("some other constraint error");
+
+		when(userRepository.existsByEmailIgnoreCase("alice@example.com")).thenReturn(false);
+		when(passwordEncoder.encode("password123")).thenReturn("hashed-pass");
+		when(userRepository.saveAndFlush(any(User.class))).thenThrow(unknownException);
+
+		assertThatThrownBy(() -> authService.register(request)).isSameAs(unknownException);
+	}
+
+	@Test
+	void login_WhenCredentialsValidAndActive_ShouldReturnAuthResponse() {
+		User user = buildActiveUser();
+		LoginRequest request = new LoginRequest("  ALICE@Example.com  ", "password123");
+
+		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
+		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
+		when(jwtService.generateAccessToken(user.getId(), Role.USER)).thenReturn("jwt-token");
+
+		AuthResponse response = authService.login(request);
+
+		assertThat(response.accessToken()).isEqualTo("jwt-token");
+		assertThat(response.user().id()).isEqualTo(user.getId());
+		assertThat(response.user().email()).isEqualTo("alice@example.com");
+		assertThat(response.user().username()).isEqualTo("alice_a1b2c3");
+		assertThat(response.user().role()).isEqualTo(Role.USER);
+	}
+
+	@Test
+	void login_WhenEmailNotFound_ShouldThrowInvalidCredentials() {
+		LoginRequest request = new LoginRequest("missing@example.com", "password123");
+		when(userRepository.findByEmailIgnoreCase("missing@example.com")).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> authService.login(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
+
+		verify(jwtService, never()).generateAccessToken(any(), any());
+	}
+
+	@Test
+	void login_WhenPasswordIncorrect_ShouldThrowInvalidCredentials() {
+		User user = buildActiveUser();
+		LoginRequest request = new LoginRequest("alice@example.com", "wrong-pass");
+
+		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
+		when(passwordEncoder.matches("wrong-pass", "hashed-pass")).thenReturn(false);
+
+		assertThatThrownBy(() -> authService.login(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
+
+		verify(jwtService, never()).generateAccessToken(any(), any());
+	}
+
+	@Test
+	void login_WhenAccountLockedAndPasswordValid_ShouldThrowAccountLocked() {
+		User user = buildActiveUser();
+		user.lock();
+		LoginRequest request = new LoginRequest("alice@example.com", "password123");
+
+		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
+		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
+
+		assertThatThrownBy(() -> authService.login(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_ACCOUNT_LOCKED);
+
+		verify(jwtService, never()).generateAccessToken(any(), any());
+	}
+
+	@Test
+	void login_WhenAccountLockedAndPasswordInvalid_ShouldThrowInvalidCredentials() {
+		User user = buildActiveUser();
+		user.lock();
+		LoginRequest request = new LoginRequest("alice@example.com", "wrong-pass");
+
+		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
+		when(passwordEncoder.matches("wrong-pass", "hashed-pass")).thenReturn(false);
+
+		assertThatThrownBy(() -> authService.login(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
+	}
+
+	private void stubSaveAssigningId(UUID id) {
+		when(userRepository.saveAndFlush(any(User.class)))
+				.thenAnswer(
+						inv -> {
+							User input = inv.getArgument(0);
+							return User.builder()
+									.id(id)
+									.email(input.getEmail())
+									.username(input.getUsername())
+									.passwordHash(input.getPasswordHash())
+									.displayName(input.getDisplayName())
+									.role(input.getRole())
+									.status(input.getStatus())
+									.build();
+						});
+	}
+
+	private User buildActiveUser() {
+		return User.builder()
+				.id(UUID.randomUUID())
+				.email("alice@example.com")
+				.username("alice_a1b2c3")
+				.passwordHash("hashed-pass")
+				.displayName("Alice")
+				.build();
+	}
+}
