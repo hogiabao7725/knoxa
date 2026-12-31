@@ -41,6 +41,7 @@ Follow these rules when creating, modifying, reviewing, or refactoring backend c
 - Avoid duplicated logic, but do not generalize code prematurely.
 - Never introduce circular dependencies, hidden coupling, or unrelated changes.
 - Do not silently swallow exceptions or use `catch` merely to suppress errors.
+- Name unit/integration test methods using `methodName_WhenCondition_ShouldExpectedBehavior`.
 
 ## 8. Change Discipline
 - Keep changes within the responsibility of the target feature/module.
