@@ -3,8 +3,11 @@ package com.knoxa.backend.common.exception;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -65,6 +68,19 @@ public class GlobalExceptionHandler {
 	}
 
 	// ==================================
+	// Security Exceptions
+	// ==================================
+	@ExceptionHandler(AuthenticationException.class)
+	public ResponseEntity<ApiErrorResponse> handleAuthenticationException() {
+		return buildResponse(ErrorCode.UNAUTHORIZED);
+	}
+
+	@ExceptionHandler(AccessDeniedException.class)
+	public ResponseEntity<ApiErrorResponse> handleAccessDeniedException() {
+		return buildResponse(ErrorCode.FORBIDDEN);
+	}
+
+	// ==================================
 	// Resource Not Found
 	// ==================================
 	@ExceptionHandler(NoResourceFoundException.class)
@@ -98,12 +114,14 @@ public class GlobalExceptionHandler {
 	// ==================================
 	private ResponseEntity<ApiErrorResponse> buildResponse(ErrorCode errorCode) {
 		return ResponseEntity.status(errorCode.getHttpStatus())
+				.contentType(MediaType.APPLICATION_JSON)
 				.body(ApiErrorResponse.of(errorCode, errorCode.getDefaultMessage()));
 	}
 
 	private ResponseEntity<ApiErrorResponse> buildResponse(
 			ErrorCode errorCode, List<ApiErrorResponse.FieldError> fieldErrors) {
 		return ResponseEntity.status(errorCode.getHttpStatus())
+				.contentType(MediaType.APPLICATION_JSON)
 				.body(ApiErrorResponse.of(errorCode, errorCode.getDefaultMessage(), fieldErrors));
 	}
 

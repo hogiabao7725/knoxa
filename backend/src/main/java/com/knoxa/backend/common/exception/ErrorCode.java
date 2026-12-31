@@ -14,7 +14,11 @@ public enum ErrorCode {
 	VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "Request validation failed"),
 	RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "Resource not found"),
 	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
-	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type");
+	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
+
+	// === Auth ===
+	UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
+	FORBIDDEN(HttpStatus.FORBIDDEN, "Access denied");
 
 	private final HttpStatus httpStatus;
 	private final String defaultMessage;

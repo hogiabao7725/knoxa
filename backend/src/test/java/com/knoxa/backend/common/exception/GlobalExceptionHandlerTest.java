@@ -13,6 +13,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -91,6 +93,20 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void handleAuthenticationException_WhenUnauthenticated_ShouldReturn401() throws Exception {
+		mockMvc.perform(get("/test/unauthorized"))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+	}
+
+	@Test
+	void handleAccessDeniedException_WhenForbidden_ShouldReturn403() throws Exception {
+		mockMvc.perform(get("/test/forbidden"))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.code").value("FORBIDDEN"));
+	}
+
+	@Test
 	void handleAll_WhenUnhandledErrorOccurs_ShouldReturn500WithoutLeakingDetails() throws Exception {
 		mockMvc.perform(get("/test/boom"))
 				.andExpect(status().isInternalServerError())
@@ -124,6 +140,16 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/boom")
 		void boom() {
 			throw new IllegalStateException("secret-db-password leaked");
+		}
+
+		@GetMapping("/unauthorized")
+		void unauthorized() {
+			throw new BadCredentialsException("Bad credentials");
+		}
+
+		@GetMapping("/forbidden")
+		void forbidden() {
+			throw new AccessDeniedException("Forbidden");
 		}
 	}
 }
