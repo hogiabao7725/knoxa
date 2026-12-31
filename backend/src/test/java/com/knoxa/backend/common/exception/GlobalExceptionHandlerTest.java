@@ -74,6 +74,23 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void handleMethodNotSupported_WhenHttpMethodNotAllowed_ShouldReturn405() throws Exception {
+		mockMvc.perform(get("/test/validate"))
+				.andExpect(status().isMethodNotAllowed())
+				.andExpect(jsonPath("$.code").value("METHOD_NOT_ALLOWED"));
+	}
+
+	@Test
+	void handleMediaTypeNotSupported_WhenContentTypeTextPlain_ShouldReturn415() throws Exception {
+		mockMvc.perform(
+						post("/test/validate")
+								.contentType(MediaType.TEXT_PLAIN)
+								.content("hello"))
+				.andExpect(status().isUnsupportedMediaType())
+				.andExpect(jsonPath("$.code").value("UNSUPPORTED_MEDIA_TYPE"));
+	}
+
+	@Test
 	void handleAll_WhenUnhandledErrorOccurs_ShouldReturn500WithoutLeakingDetails() throws Exception {
 		mockMvc.perform(get("/test/boom"))
 				.andExpect(status().isInternalServerError())
