@@ -1,0 +1,2 @@
+# False positive: dummy test secret string in JwtServiceTest
+6bdf0ef26f7ec84fa6b32bd83b0511504b2687ff:backend/src/test/java/com/knoxa/backend/infra/security/jwt/JwtServiceTest.java:generic-api-key:19
