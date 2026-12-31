@@ -3,6 +3,7 @@ package com.knoxa.backend.common.exception;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import java.util.List;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -113,12 +114,14 @@ public class GlobalExceptionHandler {
 	// ==================================
 	private ResponseEntity<ApiErrorResponse> buildResponse(ErrorCode errorCode) {
 		return ResponseEntity.status(errorCode.getHttpStatus())
+				.contentType(MediaType.APPLICATION_JSON)
 				.body(ApiErrorResponse.of(errorCode, errorCode.getDefaultMessage()));
 	}
 
 	private ResponseEntity<ApiErrorResponse> buildResponse(
 			ErrorCode errorCode, List<ApiErrorResponse.FieldError> fieldErrors) {
 		return ResponseEntity.status(errorCode.getHttpStatus())
+				.contentType(MediaType.APPLICATION_JSON)
 				.body(ApiErrorResponse.of(errorCode, errorCode.getDefaultMessage(), fieldErrors));
 	}
 
