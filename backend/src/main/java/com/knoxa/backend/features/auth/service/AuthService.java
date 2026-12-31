@@ -1,0 +1,78 @@
+package com.knoxa.backend.features.auth.service;
+
+import com.knoxa.backend.common.exception.AppException;
+import com.knoxa.backend.common.exception.ErrorCode;
+import com.knoxa.backend.features.auth.dto.request.LoginRequest;
+import com.knoxa.backend.features.auth.dto.request.RegisterRequest;
+import com.knoxa.backend.features.auth.dto.response.AuthResponse;
+import com.knoxa.backend.features.auth.dto.response.UserSummaryResponse;
+import com.knoxa.backend.features.auth.entity.User;
+import com.knoxa.backend.features.auth.repository.UserRepository;
+import com.knoxa.backend.infra.security.jwt.JwtService;
+
+import java.util.Locale;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+	private static final String EMAIL_UNIQUE_CONSTRAINT = "uq_users_email_lower";
+	private static final String USERNAME_UNIQUE_CONSTRAINT = "uq_users_username_lower";
+
+	private final UserRepository userRepository;
+	private final PasswordEncoder passwordEncoder;
+	private final JwtService jwtService;
+
+	@Transactional
+	public AuthResponse register(RegisterRequest request) {
+		String email = request.email();
+		if (userRepository.existsByEmailIgnoreCase(email)) {
+			throw new AppException(ErrorCode.AUTH_EMAIL_EXISTS);
+		}
+		User user = User.builder()
+						.email(email)
+						.username(UsernameGenerator.generate(email))
+						.passwordHash(passwordEncoder.encode(request.password()))
+						.displayName(request.displayName())
+						.build();
+		try {
+			return toAuthResponse(userRepository.saveAndFlush(user));
+		} catch (DataIntegrityViolationException ex) {
+			throw toDuplicateUserError(ex);
+		}
+	}
+
+	@Transactional(readOnly = true)
+	public AuthResponse login(LoginRequest request) {
+		User user = userRepository
+						.findByEmailIgnoreCase(request.email())
+						.filter(u -> passwordEncoder.matches(request.password(), u.getPasswordHash()))
+						.orElseThrow(() -> new AppException(ErrorCode.AUTH_INVALID_CREDENTIALS));
+
+		if (user.isLocked()) {
+			throw new AppException(ErrorCode.AUTH_ACCOUNT_LOCKED);
+		}
+		return toAuthResponse(user);
+	}
+
+	private RuntimeException toDuplicateUserError(DataIntegrityViolationException ex) {
+		String message = String.valueOf(ex.getMostSpecificCause().getMessage()).toLowerCase(Locale.ROOT);
+		if (message.contains(EMAIL_UNIQUE_CONSTRAINT)) {
+			return new AppException(ErrorCode.AUTH_EMAIL_EXISTS, ex);
+		}
+		if (message.contains(USERNAME_UNIQUE_CONSTRAINT)) {
+			return new AppException(ErrorCode.AUTH_USERNAME_EXISTS, ex);
+		}
+		return ex;
+	}
+
+	private AuthResponse toAuthResponse(User user) {
+		String accessToken = jwtService.generateAccessToken(user.getId(), user.getRole());
+		return new AuthResponse(accessToken, UserSummaryResponse.from(user));
+	}
+}
