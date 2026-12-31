@@ -16,9 +16,15 @@ public enum ErrorCode {
 	METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
 	UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
 
-	// === Auth ===
+	// === Security ===
 	UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "Authentication required"),
-	FORBIDDEN(HttpStatus.FORBIDDEN, "Access denied");
+	FORBIDDEN(HttpStatus.FORBIDDEN, "Access denied"),
+
+	// === Auth ===
+	AUTH_EMAIL_EXISTS(HttpStatus.CONFLICT, "Email is already registered"),
+	AUTH_USERNAME_EXISTS(HttpStatus.CONFLICT, "Username is already taken"),
+	AUTH_INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
+	AUTH_ACCOUNT_LOCKED(HttpStatus.FORBIDDEN, "Account is locked");
 
 	private final HttpStatus httpStatus;
 	private final String defaultMessage;
