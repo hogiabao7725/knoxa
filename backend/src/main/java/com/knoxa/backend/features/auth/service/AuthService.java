@@ -2,6 +2,7 @@ package com.knoxa.backend.features.auth.service;
 
 import com.knoxa.backend.common.exception.AppException;
 import com.knoxa.backend.common.exception.ErrorCode;
+import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
 import com.knoxa.backend.features.auth.dto.request.LoginRequest;
 import com.knoxa.backend.features.auth.dto.request.RegisterRequest;
 import com.knoxa.backend.features.auth.dto.response.AuthResponse;
@@ -27,9 +28,10 @@ public class AuthService {
 	private final UserRepository userRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final JwtService jwtService;
+	private final RefreshTokenService refreshTokenService;
 
 	@Transactional
-	public AuthResponse register(RegisterRequest request) {
+	public AuthSessionResult register(RegisterRequest request) {
 		String email = request.email();
 		if (userRepository.existsByEmailIgnoreCase(email)) {
 			throw new AppException(ErrorCode.AUTH_EMAIL_EXISTS);
@@ -41,14 +43,14 @@ public class AuthService {
 						.displayName(request.displayName())
 						.build();
 		try {
-			return toAuthResponse(userRepository.saveAndFlush(user));
+			return createSession(userRepository.saveAndFlush(user));
 		} catch (DataIntegrityViolationException ex) {
 			throw toDuplicateUserError(ex);
 		}
 	}
 
-	@Transactional(readOnly = true)
-	public AuthResponse login(LoginRequest request) {
+	@Transactional
+	public AuthSessionResult login(LoginRequest request) {
 		User user = userRepository
 						.findByEmailIgnoreCase(request.email())
 						.filter(u -> passwordEncoder.matches(request.password(), u.getPasswordHash()))
@@ -57,7 +59,7 @@ public class AuthService {
 		if (user.isLocked()) {
 			throw new AppException(ErrorCode.AUTH_ACCOUNT_LOCKED);
 		}
-		return toAuthResponse(user);
+		return createSession(user);
 	}
 
 	private RuntimeException toDuplicateUserError(DataIntegrityViolationException ex) {
@@ -71,8 +73,12 @@ public class AuthService {
 		return ex;
 	}
 
-	private AuthResponse toAuthResponse(User user) {
+	private AuthSessionResult createSession(User user) {
 		String accessToken = jwtService.generateAccessToken(user.getId(), user.getRole());
-		return new AuthResponse(accessToken, UserSummaryResponse.from(user));
+		String refreshToken = refreshTokenService.issueForNewSession(user);
+		return new AuthSessionResult(
+				new AuthResponse(accessToken, UserSummaryResponse.from(user)),
+				refreshToken
+		);
 	}
 }

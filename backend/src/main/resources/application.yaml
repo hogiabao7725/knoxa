@@ -34,3 +34,9 @@ app:
   jwt:
     secret: ${JWT_SECRET}
     access-expiration: ${JWT_ACCESS_EXPIRATION}
+
+  auth:
+    refresh-expiration: ${AUTH_REFRESH_EXPIRATION:7d}
+    cookie-name: ${AUTH_REFRESH_COOKIE_NAME:refresh_token}
+    cookie-secure: ${AUTH_COOKIE_SECURE:true}
+    cookie-same-site: ${AUTH_COOKIE_SAME_SITE:Lax}
