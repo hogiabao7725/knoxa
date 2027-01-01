@@ -24,5 +24,9 @@ public record AuthProperties(
 		if (refreshExpiration != null && (refreshExpiration.isZero() || refreshExpiration.isNegative())) {
 			throw new IllegalArgumentException("app.auth.refresh-expiration must be positive");
 		}
+		if (cookieSameSite != null && "None".equalsIgnoreCase(cookieSameSite.strip()) && !cookieSecure) {
+			throw new IllegalArgumentException(
+					"app.auth.cookie-secure must be true when app.auth.cookie-same-site is None");
+		}
 	}
 }
