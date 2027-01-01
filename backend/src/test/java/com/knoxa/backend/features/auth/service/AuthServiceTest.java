@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.knoxa.backend.common.exception.AppException;
 import com.knoxa.backend.common.exception.ErrorCode;
 import com.knoxa.backend.common.security.Role;
+import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
 import com.knoxa.backend.features.auth.dto.request.LoginRequest;
 import com.knoxa.backend.features.auth.dto.request.RegisterRequest;
 import com.knoxa.backend.features.auth.dto.response.AuthResponse;
@@ -35,16 +36,18 @@ class AuthServiceTest {
 	@Mock private UserRepository userRepository;
 	@Mock private PasswordEncoder passwordEncoder;
 	@Mock private JwtService jwtService;
+	@Mock private RefreshTokenService refreshTokenService;
 
 	private AuthService authService;
 
 	@BeforeEach
 	void setUp() {
-		authService = new AuthService(userRepository, passwordEncoder, jwtService);
+		authService =
+				new AuthService(userRepository, passwordEncoder, jwtService, refreshTokenService);
 	}
 
 	@Test
-	void register_WhenInputValid_ShouldNormalizeGenerateUsernameAndReturnAuthResponse() {
+	void register_WhenInputValid_ShouldNormalizeGenerateUsernameAndReturnAuthSession() {
 		UUID savedId = UUID.randomUUID();
 		RegisterRequest request =
 				new RegisterRequest("  Alice@Example.com  ", "password123", "  Alice Nguyen  ");
@@ -53,8 +56,10 @@ class AuthServiceTest {
 		when(passwordEncoder.encode("password123")).thenReturn("hashed-pass");
 		stubSaveAssigningId(savedId);
 		when(jwtService.generateAccessToken(savedId, Role.USER)).thenReturn("jwt-token");
+		when(refreshTokenService.issueForNewSession(any(User.class))).thenReturn("raw-refresh-value");
 
-		AuthResponse response = authService.register(request);
+		AuthSessionResult session = authService.register(request);
+		AuthResponse response = session.response();
 
 		ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
 		verify(userRepository).saveAndFlush(userCaptor.capture());
@@ -69,6 +74,8 @@ class AuthServiceTest {
 		assertThat(unsaved.getStatus()).isEqualTo(UserStatus.ACTIVE);
 
 		verify(jwtService).generateAccessToken(savedId, Role.USER);
+		verify(refreshTokenService).issueForNewSession(any(User.class));
+		assertThat(session.refreshToken()).isEqualTo("raw-refresh-value");
 		assertThat(response.accessToken()).isEqualTo("jwt-token");
 		assertThat(response.user().id()).isEqualTo(savedId);
 		assertThat(response.user().email()).isEqualTo("alice@example.com");
@@ -86,10 +93,11 @@ class AuthServiceTest {
 		when(passwordEncoder.encode("password123")).thenReturn("hashed-pass");
 		stubSaveAssigningId(savedId);
 		when(jwtService.generateAccessToken(savedId, Role.USER)).thenReturn("jwt-token");
+		when(refreshTokenService.issueForNewSession(any(User.class))).thenReturn("raw-refresh-value");
 
-		AuthResponse response = authService.register(request);
+		AuthSessionResult session = authService.register(request);
 
-		assertThat(response.user().username()).matches("^user_[a-z0-9]{6}$");
+		assertThat(session.response().user().username()).matches("^user_[a-z0-9]{6}$");
 	}
 
 	@Test
@@ -105,6 +113,7 @@ class AuthServiceTest {
 		verify(passwordEncoder, never()).encode(any());
 		verify(userRepository, never()).saveAndFlush(any());
 		verify(jwtService, never()).generateAccessToken(any(), any());
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
@@ -123,6 +132,8 @@ class AuthServiceTest {
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_EMAIL_EXISTS);
+
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
@@ -136,19 +147,23 @@ class AuthServiceTest {
 		when(userRepository.saveAndFlush(any(User.class))).thenThrow(unknownException);
 
 		assertThatThrownBy(() -> authService.register(request)).isSameAs(unknownException);
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
-	void login_WhenCredentialsValidAndActive_ShouldReturnAuthResponse() {
+	void login_WhenCredentialsValidAndActive_ShouldReturnAuthSession() {
 		User user = buildActiveUser();
 		LoginRequest request = new LoginRequest("  ALICE@Example.com  ", "password123");
 
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
 		when(jwtService.generateAccessToken(user.getId(), Role.USER)).thenReturn("jwt-token");
+		when(refreshTokenService.issueForNewSession(user)).thenReturn("raw-refresh-value");
 
-		AuthResponse response = authService.login(request);
+		AuthSessionResult session = authService.login(request);
+		AuthResponse response = session.response();
 
+		assertThat(session.refreshToken()).isEqualTo("raw-refresh-value");
 		assertThat(response.accessToken()).isEqualTo("jwt-token");
 		assertThat(response.user().id()).isEqualTo(user.getId());
 		assertThat(response.user().email()).isEqualTo("alice@example.com");
@@ -167,6 +182,7 @@ class AuthServiceTest {
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
 
 		verify(jwtService, never()).generateAccessToken(any(), any());
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
@@ -183,6 +199,7 @@ class AuthServiceTest {
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
 
 		verify(jwtService, never()).generateAccessToken(any(), any());
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
@@ -200,6 +217,7 @@ class AuthServiceTest {
 				.isEqualTo(ErrorCode.AUTH_ACCOUNT_LOCKED);
 
 		verify(jwtService, never()).generateAccessToken(any(), any());
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
@@ -215,6 +233,8 @@ class AuthServiceTest {
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
+
+		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	private void stubSaveAssigningId(UUID id) {
