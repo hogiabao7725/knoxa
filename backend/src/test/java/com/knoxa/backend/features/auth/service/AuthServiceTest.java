@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.knoxa.backend.common.exception.AppException;
 import com.knoxa.backend.common.exception.ErrorCode;
 import com.knoxa.backend.common.security.Role;
+import com.knoxa.backend.features.auth.config.LoginRateLimitProperties;
 import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
 import com.knoxa.backend.features.auth.dto.model.RotatedRefreshToken;
 import com.knoxa.backend.features.auth.dto.request.LoginRequest;
@@ -19,8 +21,11 @@ import com.knoxa.backend.features.auth.dto.response.UserSummaryResponse;
 import com.knoxa.backend.features.auth.entity.User;
 import com.knoxa.backend.features.auth.entity.UserStatus;
 import com.knoxa.backend.features.auth.repository.UserRepository;
+import com.knoxa.backend.infra.ratelimit.RateLimitPolicy;
+import com.knoxa.backend.infra.ratelimit.RateLimiter;
 import com.knoxa.backend.infra.security.jwt.JwtService;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,13 +44,23 @@ class AuthServiceTest {
 	@Mock private PasswordEncoder passwordEncoder;
 	@Mock private JwtService jwtService;
 	@Mock private RefreshTokenService refreshTokenService;
+	@Mock private RateLimiter rateLimiter;
 
+	private RateLimitPolicy loginPolicy;
 	private AuthService authService;
 
 	@BeforeEach
 	void setUp() {
+		LoginRateLimitProperties properties = new LoginRateLimitProperties(5, Duration.ofMinutes(15));
+		loginPolicy = properties.toPolicy();
 		authService =
-				new AuthService(userRepository, passwordEncoder, jwtService, refreshTokenService);
+				new AuthService(
+						userRepository,
+						passwordEncoder,
+						jwtService,
+						refreshTokenService,
+						rateLimiter,
+						properties);
 	}
 
 	@Test
@@ -157,6 +172,7 @@ class AuthServiceTest {
 		User user = buildActiveUser();
 		LoginRequest request = new LoginRequest("  ALICE@Example.com  ", "password123");
 
+		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
 		when(jwtService.generateAccessToken(user.getId(), Role.USER)).thenReturn("jwt-token");
@@ -165,6 +181,7 @@ class AuthServiceTest {
 		AuthSessionResult session = authService.login(request);
 		AuthResponse response = session.response();
 
+		verify(rateLimiter).reset(loginPolicy, "alice@example.com");
 		assertThat(session.refreshToken()).isEqualTo("raw-refresh-value");
 		assertThat(response.accessToken()).isEqualTo("jwt-token");
 		assertThat(response.user().id()).isEqualTo(user.getId());
@@ -174,8 +191,23 @@ class AuthServiceTest {
 	}
 
 	@Test
-	void login_WhenEmailNotFound_ShouldThrowInvalidCredentials() {
+	void login_WhenRateLimited_ShouldThrowTooManyAttemptsWithoutTouchingDbOrPasswordEncoder() {
+		LoginRequest request = new LoginRequest("alice@example.com", "password123");
+		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(false);
+
+		assertThatThrownBy(() -> authService.login(request))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_TOO_MANY_ATTEMPTS);
+
+		verifyNoInteractions(userRepository, passwordEncoder, jwtService, refreshTokenService);
+		verify(rateLimiter, never()).reset(any(), any());
+	}
+
+	@Test
+	void login_WhenEmailNotFound_ShouldThrowInvalidCredentialsWithoutResetting() {
 		LoginRequest request = new LoginRequest("missing@example.com", "password123");
+		when(rateLimiter.tryAcquire(loginPolicy, "missing@example.com")).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("missing@example.com")).thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> authService.login(request))
@@ -183,15 +215,17 @@ class AuthServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
 
+		verify(rateLimiter, never()).reset(any(), any());
 		verify(jwtService, never()).generateAccessToken(any(), any());
 		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
-	void login_WhenPasswordIncorrect_ShouldThrowInvalidCredentials() {
+	void login_WhenPasswordIncorrect_ShouldThrowInvalidCredentialsWithoutResetting() {
 		User user = buildActiveUser();
 		LoginRequest request = new LoginRequest("alice@example.com", "wrong-pass");
 
+		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("wrong-pass", "hashed-pass")).thenReturn(false);
 
@@ -200,16 +234,18 @@ class AuthServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
 
+		verify(rateLimiter, never()).reset(any(), any());
 		verify(jwtService, never()).generateAccessToken(any(), any());
 		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
-	void login_WhenAccountLockedAndPasswordValid_ShouldThrowAccountLocked() {
+	void login_WhenAccountLockedAndPasswordValid_ShouldThrowAccountLockedWithoutResetting() {
 		User user = buildActiveUser();
 		user.lock();
 		LoginRequest request = new LoginRequest("alice@example.com", "password123");
 
+		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
 
@@ -218,16 +254,18 @@ class AuthServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_ACCOUNT_LOCKED);
 
+		verify(rateLimiter, never()).reset(any(), any());
 		verify(jwtService, never()).generateAccessToken(any(), any());
 		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
 	@Test
-	void login_WhenAccountLockedAndPasswordInvalid_ShouldThrowInvalidCredentials() {
+	void login_WhenAccountLockedAndPasswordInvalid_ShouldThrowInvalidCredentialsWithoutResetting() {
 		User user = buildActiveUser();
 		user.lock();
 		LoginRequest request = new LoginRequest("alice@example.com", "wrong-pass");
 
+		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("wrong-pass", "hashed-pass")).thenReturn(false);
 
@@ -236,6 +274,7 @@ class AuthServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
 
+		verify(rateLimiter, never()).reset(any(), any());
 		verify(refreshTokenService, never()).issueForNewSession(any());
 	}
 
