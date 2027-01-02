@@ -1,9 +1,12 @@
 package com.knoxa.backend.features.auth.controller;
 
 import com.knoxa.backend.features.auth.config.AuthProperties;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.WebUtils;
 
 @Component
 class RefreshCookieHelper {
@@ -28,6 +31,21 @@ class RefreshCookieHelper {
 				.path(cookiePath)
 				.maxAge(authProperties.refreshExpiration())
 				.build();
+	}
+
+	ResponseCookie clearCookie() {
+		return ResponseCookie.from(authProperties.cookieName(), "")
+				.httpOnly(true)
+				.secure(authProperties.cookieSecure())
+				.sameSite(authProperties.cookieSameSite())
+				.path(cookiePath)
+				.maxAge(0)
+				.build();
+	}
+
+	String extractRawToken(HttpServletRequest request) {
+		Cookie cookie = WebUtils.getCookie(request, authProperties.cookieName());
+		return cookie != null ? cookie.getValue() : null;
 	}
 
 	private static String buildCookiePath(String contextPath) {

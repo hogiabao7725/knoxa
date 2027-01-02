@@ -8,6 +8,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -50,4 +51,20 @@ public class RefreshToken {
 
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
+
+	public boolean isRevoked() {
+		return revokedAt != null;
+	}
+
+	public boolean isExpired(Instant now) {
+		return !expiresAt.isAfter(now);
+	}
+
+	public void revoke(Instant revokedAt, UUID replacedById) {
+		if (this.revokedAt != null) {
+			return;
+		}
+		this.revokedAt = Objects.requireNonNull(revokedAt, "revokedAt must not be null");
+		this.replacedById = replacedById;
+	}
 }

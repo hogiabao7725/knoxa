@@ -3,6 +3,7 @@ package com.knoxa.backend.features.auth.service;
 import com.knoxa.backend.common.exception.AppException;
 import com.knoxa.backend.common.exception.ErrorCode;
 import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
+import com.knoxa.backend.features.auth.dto.model.RotatedRefreshToken;
 import com.knoxa.backend.features.auth.dto.request.LoginRequest;
 import com.knoxa.backend.features.auth.dto.request.RegisterRequest;
 import com.knoxa.backend.features.auth.dto.response.AuthResponse;
@@ -60,6 +61,19 @@ public class AuthService {
 			throw new AppException(ErrorCode.AUTH_ACCOUNT_LOCKED);
 		}
 		return createSession(user);
+	}
+
+	@Transactional(noRollbackFor = AppException.class)
+	public AuthSessionResult refresh(String rawRefreshToken) {
+		RotatedRefreshToken rotated = refreshTokenService.rotate(rawRefreshToken);
+		UserSummaryResponse user = rotated.user();
+		String accessToken = jwtService.generateAccessToken(user.id(), user.role());
+		return new AuthSessionResult(new AuthResponse(accessToken, user), rotated.refreshToken());
+	}
+
+	@Transactional
+	public void logout(String rawRefreshToken) {
+		refreshTokenService.revokeByRawToken(rawRefreshToken);
 	}
 
 	private RuntimeException toDuplicateUserError(DataIntegrityViolationException ex) {

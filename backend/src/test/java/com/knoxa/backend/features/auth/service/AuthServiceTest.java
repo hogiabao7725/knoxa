@@ -11,9 +11,11 @@ import com.knoxa.backend.common.exception.AppException;
 import com.knoxa.backend.common.exception.ErrorCode;
 import com.knoxa.backend.common.security.Role;
 import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
+import com.knoxa.backend.features.auth.dto.model.RotatedRefreshToken;
 import com.knoxa.backend.features.auth.dto.request.LoginRequest;
 import com.knoxa.backend.features.auth.dto.request.RegisterRequest;
 import com.knoxa.backend.features.auth.dto.response.AuthResponse;
+import com.knoxa.backend.features.auth.dto.response.UserSummaryResponse;
 import com.knoxa.backend.features.auth.entity.User;
 import com.knoxa.backend.features.auth.entity.UserStatus;
 import com.knoxa.backend.features.auth.repository.UserRepository;
@@ -235,6 +237,30 @@ class AuthServiceTest {
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
 
 		verify(refreshTokenService, never()).issueForNewSession(any());
+	}
+
+	@Test
+	void refresh_WhenTokenValid_ShouldIssueNewAccessTokenAndReturnSession() {
+		UUID userId = UUID.randomUUID();
+		UserSummaryResponse userSummary =
+				new UserSummaryResponse(
+						userId, "alice@example.com", "alice_a1b2c3", "Alice", null, Role.USER);
+		when(refreshTokenService.rotate("old-sample-value"))
+				.thenReturn(new RotatedRefreshToken(userSummary, "new-sample-value"));
+		when(jwtService.generateAccessToken(userId, Role.USER)).thenReturn("new-jwt-token");
+
+		AuthSessionResult session = authService.refresh("old-sample-value");
+
+		assertThat(session.refreshToken()).isEqualTo("new-sample-value");
+		assertThat(session.response().accessToken()).isEqualTo("new-jwt-token");
+		assertThat(session.response().user()).isEqualTo(userSummary);
+	}
+
+	@Test
+	void logout_ShouldDelegateRevokeByRawToken() {
+		authService.logout("sample-value");
+
+		verify(refreshTokenService).revokeByRawToken("sample-value");
 	}
 
 	private void stubSaveAssigningId(UUID id) {
