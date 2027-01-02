@@ -24,7 +24,9 @@ public enum ErrorCode {
 	AUTH_EMAIL_EXISTS(HttpStatus.CONFLICT, "Email is already registered"),
 	AUTH_USERNAME_EXISTS(HttpStatus.CONFLICT, "Username is already taken"),
 	AUTH_INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Invalid email or password"),
-	AUTH_ACCOUNT_LOCKED(HttpStatus.FORBIDDEN, "Account is locked");
+	AUTH_ACCOUNT_LOCKED(HttpStatus.FORBIDDEN, "Account is locked"),
+	AUTH_INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Invalid or expired refresh token"),
+	AUTH_REFRESH_TOKEN_REUSED(HttpStatus.UNAUTHORIZED, "Refresh token has been revoked");
 
 	private final HttpStatus httpStatus;
 	private final String defaultMessage;
