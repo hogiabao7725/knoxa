@@ -47,3 +47,10 @@ app:
 
   rate-limit:
     max-entries-per-bucket: ${RATE_LIMIT_MAX_ENTRIES_PER_BUCKET:10000}
+
+logging:
+  level:
+    root: INFO
+    com.knoxa.backend: ${APP_LOG_LEVEL:INFO}
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [%X{traceId:-}] %logger{36} - %msg%n"

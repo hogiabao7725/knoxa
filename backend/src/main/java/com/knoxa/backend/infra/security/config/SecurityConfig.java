@@ -56,6 +56,7 @@ public class SecurityConfig {
         config.setAllowedOrigins(corsProperties.allowedOrigins());
         config.setAllowedMethods(SecurityConstants.CORS_ALLOWED_METHODS);
         config.setAllowedHeaders(SecurityConstants.CORS_ALLOWED_HEADERS);
+        config.setExposedHeaders(SecurityConstants.CORS_EXPOSED_HEADERS);
         config.setAllowCredentials(true);
         config.setMaxAge(SecurityConstants.CORS_MAX_AGE_SECS);
 
