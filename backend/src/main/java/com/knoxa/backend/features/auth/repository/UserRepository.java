@@ -20,4 +20,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("SELECT u FROM User u WHERE u.id = :id")
 	Optional<User> findByIdForUpdate(@Param("id") UUID id);
+
+	@Query("SELECT COUNT(u) > 0 FROM User u WHERE LOWER(u.username) = LOWER(:username) AND u.id <> :id")
+	boolean existsByUsernameIgnoreCaseAndIdNot(@Param("username") String username, @Param("id") UUID id);
 }

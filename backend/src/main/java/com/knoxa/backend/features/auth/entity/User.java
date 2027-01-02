@@ -64,4 +64,10 @@ public class User extends BaseAuditableEntity {
 	public void lock() {
 		this.status = UserStatus.LOCKED;
 	}
+
+	public void updateProfile(String displayName, String username, String bio) {
+		this.displayName = displayName;
+		this.username = username;
+		this.bio = bio;
+	}
 }
