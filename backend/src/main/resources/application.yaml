@@ -42,6 +42,7 @@ app:
     cookie-same-site: ${AUTH_COOKIE_SAME_SITE:Lax}
     login-rate-limit:
       max-attempts: ${AUTH_LOGIN_MAX_ATTEMPTS:5}
+      ip-max-attempts: ${AUTH_LOGIN_IP_MAX_ATTEMPTS:30}
       window: ${AUTH_LOGIN_RATE_LIMIT_WINDOW:15m}
 
   rate-limit:

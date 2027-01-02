@@ -46,13 +46,18 @@ class AuthServiceTest {
 	@Mock private RefreshTokenService refreshTokenService;
 	@Mock private RateLimiter rateLimiter;
 
-	private RateLimitPolicy loginPolicy;
+	private static final String CLIENT_IP = "203.0.113.10";
+
+	private RateLimitPolicy accountPolicy;
+	private RateLimitPolicy ipPolicy;
 	private AuthService authService;
 
 	@BeforeEach
 	void setUp() {
-		LoginRateLimitProperties properties = new LoginRateLimitProperties(5, Duration.ofMinutes(15));
-		loginPolicy = properties.toPolicy();
+		LoginRateLimitProperties properties =
+				new LoginRateLimitProperties(5, 30, Duration.ofMinutes(15));
+		accountPolicy = properties.toAccountPolicy();
+		ipPolicy = properties.toIpPolicy();
 		authService =
 				new AuthService(
 						userRepository,
@@ -168,20 +173,23 @@ class AuthServiceTest {
 	}
 
 	@Test
-	void login_WhenCredentialsValidAndActive_ShouldReturnAuthSession() {
+	void login_WhenCredentialsValidAndActive_ShouldReturnAuthSessionAndResetOnlyAccountLimit() {
 		User user = buildActiveUser();
 		LoginRequest request = new LoginRequest("  ALICE@Example.com  ", "password123");
+		String accountKey = "alice@example.com|" + CLIENT_IP;
 
-		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(true);
+		when(rateLimiter.tryAcquire(accountPolicy, accountKey)).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
 		when(jwtService.generateAccessToken(user.getId(), Role.USER)).thenReturn("jwt-token");
 		when(refreshTokenService.issueForNewSession(user)).thenReturn("raw-refresh-value");
 
-		AuthSessionResult session = authService.login(request);
+		AuthSessionResult session = authService.login(request, CLIENT_IP);
 		AuthResponse response = session.response();
 
-		verify(rateLimiter).reset(loginPolicy, "alice@example.com");
+		verify(rateLimiter).reset(accountPolicy, accountKey);
+		verify(rateLimiter, never()).reset(ipPolicy, CLIENT_IP);
 		assertThat(session.refreshToken()).isEqualTo("raw-refresh-value");
 		assertThat(response.accessToken()).isEqualTo("jwt-token");
 		assertThat(response.user().id()).isEqualTo(user.getId());
@@ -191,11 +199,27 @@ class AuthServiceTest {
 	}
 
 	@Test
-	void login_WhenRateLimited_ShouldThrowTooManyAttemptsWithoutTouchingDbOrPasswordEncoder() {
+	void login_WhenIpRateLimited_ShouldThrowTooManyAttemptsWithoutCheckingAccountOrDb() {
 		LoginRequest request = new LoginRequest("alice@example.com", "password123");
-		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(false);
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(false);
 
-		assertThatThrownBy(() -> authService.login(request))
+		assertThatThrownBy(() -> authService.login(request, CLIENT_IP))
+				.isInstanceOf(AppException.class)
+				.extracting("errorCode")
+				.isEqualTo(ErrorCode.AUTH_TOO_MANY_ATTEMPTS);
+
+		verify(rateLimiter, never()).tryAcquire(accountPolicy, "alice@example.com|" + CLIENT_IP);
+		verifyNoInteractions(userRepository, passwordEncoder, jwtService, refreshTokenService);
+		verify(rateLimiter, never()).reset(any(), any());
+	}
+
+	@Test
+	void login_WhenAccountIpRateLimited_ShouldThrowTooManyAttemptsWithoutTouchingDbOrPasswordEncoder() {
+		LoginRequest request = new LoginRequest("alice@example.com", "password123");
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(true);
+		when(rateLimiter.tryAcquire(accountPolicy, "alice@example.com|" + CLIENT_IP)).thenReturn(false);
+
+		assertThatThrownBy(() -> authService.login(request, CLIENT_IP))
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_TOO_MANY_ATTEMPTS);
@@ -207,10 +231,11 @@ class AuthServiceTest {
 	@Test
 	void login_WhenEmailNotFound_ShouldThrowInvalidCredentialsWithoutResetting() {
 		LoginRequest request = new LoginRequest("missing@example.com", "password123");
-		when(rateLimiter.tryAcquire(loginPolicy, "missing@example.com")).thenReturn(true);
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(true);
+		when(rateLimiter.tryAcquire(accountPolicy, "missing@example.com|" + CLIENT_IP)).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("missing@example.com")).thenReturn(Optional.empty());
 
-		assertThatThrownBy(() -> authService.login(request))
+		assertThatThrownBy(() -> authService.login(request, CLIENT_IP))
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
@@ -225,11 +250,12 @@ class AuthServiceTest {
 		User user = buildActiveUser();
 		LoginRequest request = new LoginRequest("alice@example.com", "wrong-pass");
 
-		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(true);
+		when(rateLimiter.tryAcquire(accountPolicy, "alice@example.com|" + CLIENT_IP)).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("wrong-pass", "hashed-pass")).thenReturn(false);
 
-		assertThatThrownBy(() -> authService.login(request))
+		assertThatThrownBy(() -> authService.login(request, CLIENT_IP))
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);
@@ -245,11 +271,12 @@ class AuthServiceTest {
 		user.lock();
 		LoginRequest request = new LoginRequest("alice@example.com", "password123");
 
-		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(true);
+		when(rateLimiter.tryAcquire(accountPolicy, "alice@example.com|" + CLIENT_IP)).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("password123", "hashed-pass")).thenReturn(true);
 
-		assertThatThrownBy(() -> authService.login(request))
+		assertThatThrownBy(() -> authService.login(request, CLIENT_IP))
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_ACCOUNT_LOCKED);
@@ -265,11 +292,12 @@ class AuthServiceTest {
 		user.lock();
 		LoginRequest request = new LoginRequest("alice@example.com", "wrong-pass");
 
-		when(rateLimiter.tryAcquire(loginPolicy, "alice@example.com")).thenReturn(true);
+		when(rateLimiter.tryAcquire(ipPolicy, CLIENT_IP)).thenReturn(true);
+		when(rateLimiter.tryAcquire(accountPolicy, "alice@example.com|" + CLIENT_IP)).thenReturn(true);
 		when(userRepository.findByEmailIgnoreCase("alice@example.com")).thenReturn(Optional.of(user));
 		when(passwordEncoder.matches("wrong-pass", "hashed-pass")).thenReturn(false);
 
-		assertThatThrownBy(() -> authService.login(request))
+		assertThatThrownBy(() -> authService.login(request, CLIENT_IP))
 				.isInstanceOf(AppException.class)
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_CREDENTIALS);

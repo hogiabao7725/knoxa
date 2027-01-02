@@ -11,9 +11,11 @@ import org.springframework.validation.annotation.Validated;
 @ConfigurationProperties(prefix = "app.auth.login-rate-limit")
 public record LoginRateLimitProperties(
 		@Min(1) int maxAttempts,
+		@Min(1) int ipMaxAttempts,
 		@NotNull Duration window
 ) {
-	private static final String POLICY_NAME = "auth-login";
+	private static final String ACCOUNT_POLICY_NAME = "auth-login-account";
+	private static final String IP_POLICY_NAME = "auth-login-ip";
 
 	public LoginRateLimitProperties {
 		if (window != null && (window.isZero() || window.isNegative())) {
@@ -21,7 +23,11 @@ public record LoginRateLimitProperties(
 		}
 	}
 
-	public RateLimitPolicy toPolicy() {
-		return new RateLimitPolicy(POLICY_NAME, maxAttempts, window);
+	public RateLimitPolicy toAccountPolicy() {
+		return new RateLimitPolicy(ACCOUNT_POLICY_NAME, maxAttempts, window);
+	}
+
+	public RateLimitPolicy toIpPolicy() {
+		return new RateLimitPolicy(IP_POLICY_NAME, ipMaxAttempts, window);
 	}
 }

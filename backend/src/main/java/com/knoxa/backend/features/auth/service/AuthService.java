@@ -56,10 +56,13 @@ public class AuthService {
 	}
 
 	@Transactional
-	public AuthSessionResult login(LoginRequest request) {
+	public AuthSessionResult login(LoginRequest request, String clientIp) {
 		String email = request.email();
-		RateLimitPolicy policy = loginRateLimitProperties.toPolicy();
-		if (!rateLimiter.tryAcquire(policy, email)) {
+		String accountKey = email + "|" + clientIp;
+		RateLimitPolicy ipPolicy = loginRateLimitProperties.toIpPolicy();
+		RateLimitPolicy accountPolicy = loginRateLimitProperties.toAccountPolicy();
+		if (!rateLimiter.tryAcquire(ipPolicy, clientIp)
+				|| !rateLimiter.tryAcquire(accountPolicy, accountKey)) {
 			throw new AppException(ErrorCode.AUTH_TOO_MANY_ATTEMPTS);
 		}
 
@@ -71,7 +74,7 @@ public class AuthService {
 		if (user.isLocked()) {
 			throw new AppException(ErrorCode.AUTH_ACCOUNT_LOCKED);
 		}
-		rateLimiter.reset(policy, email);
+		rateLimiter.reset(accountPolicy, accountKey);
 		return createSession(user);
 	}
 

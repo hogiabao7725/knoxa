@@ -135,7 +135,7 @@ class AuthControllerTest {
                         "jwt-token",
                         new UserSummaryResponse(
                                 userId, "alice@example.com", "alice_a1b2c3", "Alice", null, Role.USER));
-        when(authService.login(any())).thenReturn(new AuthSessionResult(response, "sample-cookie-value"));
+        when(authService.login(any(), any())).thenReturn(new AuthSessionResult(response, "sample-cookie-value"));
 
         mockMvc.perform(
                         post("/auth/login")
