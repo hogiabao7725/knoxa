@@ -8,7 +8,9 @@ import com.knoxa.backend.features.auth.dto.response.UserSummaryResponse;
 import com.knoxa.backend.features.auth.entity.RefreshToken;
 import com.knoxa.backend.features.auth.entity.User;
 import com.knoxa.backend.features.auth.repository.RefreshTokenRepository;
+import com.knoxa.backend.features.auth.repository.UserRepository;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class RefreshTokenService {
 
 	private final RefreshTokenRepository refreshTokenRepository;
+	private final UserRepository userRepository;
 	private final AuthProperties authProperties;
 
 	@Transactional
@@ -36,9 +39,7 @@ public class RefreshTokenService {
 		}
 
 		Instant now = Instant.now();
-		String tokenHash = TokenHasher.sha256Hex(rawToken);
-		RefreshToken existing = refreshTokenRepository
-				.findByTokenHashForUpdate(tokenHash)
+		RefreshToken existing = lockAndFind(rawToken)
 				.orElseThrow(() -> new AppException(ErrorCode.AUTH_INVALID_REFRESH_TOKEN));
 
 		if (existing.isRevoked()) {
@@ -68,10 +69,16 @@ public class RefreshTokenService {
 		if (rawToken == null || rawToken.isBlank()) {
 			return;
 		}
-		String tokenHash = TokenHasher.sha256Hex(rawToken);
-		refreshTokenRepository
-				.findByTokenHashForUpdate(tokenHash)
+		lockAndFind(rawToken)
 				.ifPresent(token -> refreshTokenRepository.revokeFamily(token.getFamilyId(), Instant.now()));
+	}
+
+	private Optional<RefreshToken> lockAndFind(String rawToken) {
+		String tokenHash = TokenHasher.sha256Hex(rawToken);
+		return refreshTokenRepository
+				.findUserIdByTokenHash(tokenHash)
+				.flatMap(userRepository::findByIdForUpdate)
+				.flatMap(user -> refreshTokenRepository.findByTokenHashWithUser(tokenHash));
 	}
 
 	private RefreshToken buildToken(User user, String rawToken, UUID familyId, Instant now) {

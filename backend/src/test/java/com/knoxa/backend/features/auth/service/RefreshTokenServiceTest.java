@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -17,6 +18,7 @@ import com.knoxa.backend.features.auth.dto.model.RotatedRefreshToken;
 import com.knoxa.backend.features.auth.entity.RefreshToken;
 import com.knoxa.backend.features.auth.entity.User;
 import com.knoxa.backend.features.auth.repository.RefreshTokenRepository;
+import com.knoxa.backend.features.auth.repository.UserRepository;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -34,6 +37,7 @@ class RefreshTokenServiceTest {
 	private static final Duration REFRESH_EXPIRATION = Duration.ofDays(7);
 
 	@Mock private RefreshTokenRepository refreshTokenRepository;
+	@Mock private UserRepository userRepository;
 
 	private RefreshTokenService refreshTokenService;
 
@@ -41,7 +45,8 @@ class RefreshTokenServiceTest {
 	void setUp() {
 		AuthProperties authProperties =
 				new AuthProperties(REFRESH_EXPIRATION, "refresh_token", true, "Lax");
-		refreshTokenService = new RefreshTokenService(refreshTokenRepository, authProperties);
+		refreshTokenService =
+				new RefreshTokenService(refreshTokenRepository, userRepository, authProperties);
 	}
 
 	@Test
@@ -74,7 +79,7 @@ class RefreshTokenServiceTest {
 	}
 
 	@Test
-	void rotate_WhenValidToken_ShouldRevokeOldAndIssueNewInSameFamily() {
+	void rotate_WhenValidToken_ShouldLockUserBeforeLoadingTokenAndRotateInSameFamily() {
 		User user = buildActiveUser();
 		UUID familyId = UUID.randomUUID();
 		UUID nextId = UUID.randomUUID();
@@ -91,8 +96,7 @@ class RefreshTokenServiceTest {
 						.expiresAt(now.plus(Duration.ofDays(6)))
 						.build();
 
-		when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash))
-				.thenReturn(Optional.of(existing));
+		stubLockAndFind(tokenHash, user, existing);
 		when(refreshTokenRepository.saveAndFlush(any(RefreshToken.class)))
 				.thenAnswer(
 						inv -> {
@@ -108,6 +112,11 @@ class RefreshTokenServiceTest {
 						});
 
 		RotatedRefreshToken rotated = refreshTokenService.rotate(rawToken);
+
+		InOrder order = inOrder(refreshTokenRepository, userRepository);
+		order.verify(refreshTokenRepository).findUserIdByTokenHash(tokenHash);
+		order.verify(userRepository).findByIdForUpdate(user.getId());
+		order.verify(refreshTokenRepository).findByTokenHashWithUser(tokenHash);
 
 		ArgumentCaptor<RefreshToken> captor = ArgumentCaptor.forClass(RefreshToken.class);
 		verify(refreshTokenRepository).saveAndFlush(captor.capture());
@@ -134,13 +143,13 @@ class RefreshTokenServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_REFRESH_TOKEN);
 
-		verifyNoInteractions(refreshTokenRepository);
+		verifyNoInteractions(refreshTokenRepository, userRepository);
 	}
 
 	@Test
 	void rotate_WhenTokenNotFound_ShouldThrowInvalidRefreshToken() {
 		String rawToken = "unknown-sample-value";
-		when(refreshTokenRepository.findByTokenHashForUpdate(TokenHasher.sha256Hex(rawToken)))
+		when(refreshTokenRepository.findUserIdByTokenHash(TokenHasher.sha256Hex(rawToken)))
 				.thenReturn(Optional.empty());
 
 		assertThatThrownBy(() -> refreshTokenService.rotate(rawToken))
@@ -148,6 +157,8 @@ class RefreshTokenServiceTest {
 				.extracting("errorCode")
 				.isEqualTo(ErrorCode.AUTH_INVALID_REFRESH_TOKEN);
 
+		verifyNoInteractions(userRepository);
+		verify(refreshTokenRepository, never()).findByTokenHashWithUser(any());
 		verify(refreshTokenRepository, never()).saveAndFlush(any());
 		verify(refreshTokenRepository, never()).revokeFamily(any(), any());
 	}
@@ -170,8 +181,7 @@ class RefreshTokenServiceTest {
 						.revokedAt(now.minus(Duration.ofHours(1)))
 						.build();
 
-		when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash))
-				.thenReturn(Optional.of(revoked));
+		stubLockAndFind(tokenHash, user, revoked);
 
 		assertThatThrownBy(() -> refreshTokenService.rotate(rawToken))
 				.isInstanceOf(AppException.class)
@@ -198,8 +208,7 @@ class RefreshTokenServiceTest {
 						.expiresAt(now.minus(Duration.ofSeconds(1)))
 						.build();
 
-		when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash))
-				.thenReturn(Optional.of(expired));
+		stubLockAndFind(tokenHash, user, expired);
 
 		assertThatThrownBy(() -> refreshTokenService.rotate(rawToken))
 				.isInstanceOf(AppException.class)
@@ -228,8 +237,7 @@ class RefreshTokenServiceTest {
 						.expiresAt(now.plus(Duration.ofDays(6)))
 						.build();
 
-		when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash))
-				.thenReturn(Optional.of(existing));
+		stubLockAndFind(tokenHash, user, existing);
 
 		assertThatThrownBy(() -> refreshTokenService.rotate(rawToken))
 				.isInstanceOf(AppException.class)
@@ -241,7 +249,8 @@ class RefreshTokenServiceTest {
 	}
 
 	@Test
-	void revokeByRawToken_WhenTokenFound_ShouldRevokeFamily() {
+	void revokeByRawToken_WhenTokenFound_ShouldLockUserAndRevokeFamily() {
+		User user = buildActiveUser();
 		String rawToken = "active-sample-value";
 		String tokenHash = TokenHasher.sha256Hex(rawToken);
 		UUID familyId = UUID.randomUUID();
@@ -249,23 +258,27 @@ class RefreshTokenServiceTest {
 		RefreshToken active =
 				RefreshToken.builder()
 						.id(UUID.randomUUID())
-						.user(buildActiveUser())
+						.user(user)
 						.tokenHash(tokenHash)
 						.familyId(familyId)
 						.createdAt(now.minus(Duration.ofMinutes(10)))
 						.expiresAt(now.plus(Duration.ofDays(6)))
 						.build();
 
-		when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash))
-				.thenReturn(Optional.of(active));
+		stubLockAndFind(tokenHash, user, active);
 
 		refreshTokenService.revokeByRawToken(rawToken);
 
-		verify(refreshTokenRepository).revokeFamily(eq(familyId), any(Instant.class));
+		InOrder order = inOrder(refreshTokenRepository, userRepository);
+		order.verify(refreshTokenRepository).findUserIdByTokenHash(tokenHash);
+		order.verify(userRepository).findByIdForUpdate(user.getId());
+		order.verify(refreshTokenRepository).findByTokenHashWithUser(tokenHash);
+		order.verify(refreshTokenRepository).revokeFamily(eq(familyId), any(Instant.class));
 	}
 
 	@Test
 	void revokeByRawToken_WhenTokenAlreadyRevoked_ShouldStillRevokeFamily() {
+		User user = buildActiveUser();
 		String rawToken = "already-revoked-sample";
 		String tokenHash = TokenHasher.sha256Hex(rawToken);
 		UUID familyId = UUID.randomUUID();
@@ -273,15 +286,15 @@ class RefreshTokenServiceTest {
 		RefreshToken revoked =
 				RefreshToken.builder()
 						.id(UUID.randomUUID())
-						.user(buildActiveUser())
+						.user(user)
 						.tokenHash(tokenHash)
 						.familyId(familyId)
 						.createdAt(originalRevokedAt.minus(Duration.ofHours(1)))
 						.expiresAt(Instant.now().plus(Duration.ofDays(6)))
 						.revokedAt(originalRevokedAt)
 						.build();
-		when(refreshTokenRepository.findByTokenHashForUpdate(tokenHash))
-				.thenReturn(Optional.of(revoked));
+
+		stubLockAndFind(tokenHash, user, revoked);
 
 		refreshTokenService.revokeByRawToken(rawToken);
 
@@ -293,7 +306,15 @@ class RefreshTokenServiceTest {
 		refreshTokenService.revokeByRawToken(null);
 		refreshTokenService.revokeByRawToken(" ");
 
-		verifyNoInteractions(refreshTokenRepository);
+		verifyNoInteractions(refreshTokenRepository, userRepository);
+	}
+
+	private void stubLockAndFind(String tokenHash, User user, RefreshToken token) {
+		when(refreshTokenRepository.findUserIdByTokenHash(tokenHash))
+				.thenReturn(Optional.of(user.getId()));
+		when(userRepository.findByIdForUpdate(user.getId())).thenReturn(Optional.of(user));
+		when(refreshTokenRepository.findByTokenHashWithUser(tokenHash))
+				.thenReturn(Optional.of(token));
 	}
 
 	private User buildActiveUser() {
