@@ -3,6 +3,7 @@ package com.knoxa.backend.features.auth.controller;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -12,10 +13,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.knoxa.backend.common.exception.GlobalExceptionHandler;
 import com.knoxa.backend.common.security.Role;
 import com.knoxa.backend.features.auth.config.AuthProperties;
+import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
 import com.knoxa.backend.features.auth.dto.response.AuthResponse;
 import com.knoxa.backend.features.auth.dto.response.UserSummaryResponse;
 import com.knoxa.backend.features.auth.service.AuthService;
-import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
+import jakarta.servlet.http.Cookie;
 
 import java.time.Duration;
 import java.util.UUID;
@@ -171,5 +173,53 @@ class AuthControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
                 .andExpect(jsonPath("$.fieldErrors[*].field", hasItems("email", "password")));
+    }
+
+    @Test
+    void refresh_WhenCookieValid_ShouldReturn200AuthResponseAndRotateCookie() throws Exception {
+        UUID userId = UUID.randomUUID();
+        AuthResponse response =
+                new AuthResponse(
+                        "new-jwt-token",
+                        new UserSummaryResponse(
+                                userId, "alice@example.com", "alice_a1b2c3", "Alice", null, Role.USER));
+        when(authService.refresh("old-sample-value"))
+                .thenReturn(new AuthSessionResult(response, "new-sample-value"));
+
+        mockMvc.perform(
+                        post("/auth/refresh")
+                                .cookie(new Cookie("refresh_token", "old-sample-value")))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=new-sample-value")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Secure")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Lax")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")))
+                .andExpect(jsonPath("$.accessToken").value("new-jwt-token"))
+                .andExpect(jsonPath("$.user.id").value(userId.toString()));
+    }
+
+    @Test
+    void logout_WhenCookiePresent_ShouldReturn204AndClearCookie() throws Exception {
+        mockMvc.perform(
+                        post("/auth/logout")
+                                .cookie(new Cookie("refresh_token", "sample-value")))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Path=/api/v1/auth")));
+
+        verify(authService).logout("sample-value");
+    }
+
+    @Test
+    void logout_WhenCookieMissing_ShouldReturn204AndClearCookie() throws Exception {
+        mockMvc.perform(post("/auth/logout"))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("refresh_token=")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
+
+        verify(authService).logout(null);
     }
 }
