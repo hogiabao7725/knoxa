@@ -2,6 +2,7 @@ package com.knoxa.backend.features.auth.service;
 
 import com.knoxa.backend.common.exception.AppException;
 import com.knoxa.backend.common.exception.ErrorCode;
+import com.knoxa.backend.features.auth.config.LoginRateLimitProperties;
 import com.knoxa.backend.features.auth.dto.model.AuthSessionResult;
 import com.knoxa.backend.features.auth.dto.model.RotatedRefreshToken;
 import com.knoxa.backend.features.auth.dto.request.LoginRequest;
@@ -10,6 +11,8 @@ import com.knoxa.backend.features.auth.dto.response.AuthResponse;
 import com.knoxa.backend.features.auth.dto.response.UserSummaryResponse;
 import com.knoxa.backend.features.auth.entity.User;
 import com.knoxa.backend.features.auth.repository.UserRepository;
+import com.knoxa.backend.infra.ratelimit.RateLimitPolicy;
+import com.knoxa.backend.infra.ratelimit.RateLimiter;
 import com.knoxa.backend.infra.security.jwt.JwtService;
 
 import java.util.Locale;
@@ -30,6 +33,8 @@ public class AuthService {
 	private final PasswordEncoder passwordEncoder;
 	private final JwtService jwtService;
 	private final RefreshTokenService refreshTokenService;
+	private final RateLimiter rateLimiter;
+	private final LoginRateLimitProperties loginRateLimitProperties;
 
 	@Transactional
 	public AuthSessionResult register(RegisterRequest request) {
@@ -51,15 +56,25 @@ public class AuthService {
 	}
 
 	@Transactional
-	public AuthSessionResult login(LoginRequest request) {
+	public AuthSessionResult login(LoginRequest request, String clientIp) {
+		String email = request.email();
+		String accountKey = email + "|" + clientIp;
+		RateLimitPolicy ipPolicy = loginRateLimitProperties.toIpPolicy();
+		RateLimitPolicy accountPolicy = loginRateLimitProperties.toAccountPolicy();
+		if (!rateLimiter.tryAcquire(ipPolicy, clientIp)
+				|| !rateLimiter.tryAcquire(accountPolicy, accountKey)) {
+			throw new AppException(ErrorCode.AUTH_TOO_MANY_ATTEMPTS);
+		}
+
 		User user = userRepository
-						.findByEmailIgnoreCase(request.email())
+						.findByEmailIgnoreCase(email)
 						.filter(u -> passwordEncoder.matches(request.password(), u.getPasswordHash()))
 						.orElseThrow(() -> new AppException(ErrorCode.AUTH_INVALID_CREDENTIALS));
 
 		if (user.isLocked()) {
 			throw new AppException(ErrorCode.AUTH_ACCOUNT_LOCKED);
 		}
+		rateLimiter.reset(accountPolicy, accountKey);
 		return createSession(user);
 	}
 

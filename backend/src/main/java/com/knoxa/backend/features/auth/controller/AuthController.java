@@ -29,8 +29,11 @@ public class AuthController {
 	}
 
 	@PostMapping("/login")
-	public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request) {
-		AuthSessionResult session = authService.login(request);
+	public ResponseEntity<AuthResponse> login(
+			@Valid @RequestBody LoginRequest request,
+			HttpServletRequest httpRequest
+	) {
+		AuthSessionResult session = authService.login(request, httpRequest.getRemoteAddr());
 		return buildAuthResponse(HttpStatus.OK, session);
 	}
 
