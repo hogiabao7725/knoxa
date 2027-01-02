@@ -7,11 +7,14 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.knoxa.backend.common.logging.TraceConstants;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -37,13 +40,29 @@ class GlobalExceptionHandlerTest {
 						.build();
 	}
 
+	@AfterEach
+	void tearDown() {
+		MDC.clear();
+	}
+
 	@Test
 	void handleAppException_WhenResourceNotFound_ShouldReturn404AndErrorResponse() throws Exception {
 		mockMvc.perform(get("/test/not-found"))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
 				.andExpect(jsonPath("$.message").value("Collection not found"))
+				.andExpect(jsonPath("$.traceId").doesNotExist())
 				.andExpect(jsonPath("$.fieldErrors").doesNotExist());
+	}
+
+	@Test
+	void handleAppException_WhenTraceIdPresentInMdc_ShouldIncludeTraceIdInResponse() throws Exception {
+		MDC.put(TraceConstants.TRACE_ID_MDC_KEY, "trace-123");
+
+		mockMvc.perform(get("/test/not-found"))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.code").value("RESOURCE_NOT_FOUND"))
+				.andExpect(jsonPath("$.traceId").value("trace-123"));
 	}
 
 	@Test
@@ -108,10 +127,13 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void handleAll_WhenUnhandledErrorOccurs_ShouldReturn500WithoutLeakingDetails() throws Exception {
+		MDC.put(TraceConstants.TRACE_ID_MDC_KEY, "trace-500");
+
 		mockMvc.perform(get("/test/boom"))
 				.andExpect(status().isInternalServerError())
 				.andExpect(jsonPath("$.code").value("INTERNAL_SERVER_ERROR"))
 				.andExpect(jsonPath("$.message").value("An unexpected error occurred"))
+				.andExpect(jsonPath("$.traceId").value("trace-500"))
 				.andExpect(jsonPath("$.message", not(containsString("secret-db-password"))));
 	}
 
