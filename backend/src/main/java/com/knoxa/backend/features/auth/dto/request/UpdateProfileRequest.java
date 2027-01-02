@@ -12,8 +12,8 @@ public record UpdateProfileRequest(
 
 		@NotBlank(message = "Username is required")
 		@Pattern(
-				regexp = "^[a-z0-9_]{3,50}$",
-				message = "Username must be 3 to 50 characters using lowercase letters, digits, or underscores")
+				regexp = "^[a-z0-9._-]{3,50}$",
+				message = "Username must be 3 to 50 characters using lowercase letters, digits, dots, hyphens, or underscores")
 		String username,
 
 		@Size(max = 500, message = "Bio must not exceed {max} characters")

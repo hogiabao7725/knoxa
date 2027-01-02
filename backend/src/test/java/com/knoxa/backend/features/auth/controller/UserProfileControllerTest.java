@@ -4,7 +4,7 @@ import static org.hamcrest.Matchers.hasItems;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -88,7 +88,7 @@ class UserProfileControllerTest {
 				.thenReturn(updated);
 
 		mockMvc.perform(
-						patch("/auth/me")
+						put("/auth/me")
 								.contentType(MediaType.APPLICATION_JSON)
 								.content(
 										"""
@@ -105,9 +105,41 @@ class UserProfileControllerTest {
 	}
 
 	@Test
+	void updateProfile_WhenUsernameContainsDotAndHyphenAndBioOmitted_ShouldReturn200WithNullBio()
+			throws Exception {
+		UserProfileResponse updated =
+				new UserProfileResponse(
+						userId,
+						"alice@example.com",
+						"alice.smith-dev_a1b2c3",
+						"Alice Smith",
+						null,
+						null,
+						Role.USER);
+		when(userProfileService.updateProfile(
+						eq(userId),
+						eq(new UpdateProfileRequest("Alice Smith", "alice.smith-dev_a1b2c3", null))))
+				.thenReturn(updated);
+
+		mockMvc.perform(
+						put("/auth/me")
+								.contentType(MediaType.APPLICATION_JSON)
+								.content(
+										"""
+										{
+										  "displayName": "Alice Smith",
+										  "username": "alice.smith-dev_a1b2c3"
+										}
+										"""))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.username").value("alice.smith-dev_a1b2c3"))
+				.andExpect(jsonPath("$.bio").doesNotExist());
+	}
+
+	@Test
 	void updateProfile_WhenRequestInvalid_ShouldReturn400WithFieldErrors() throws Exception {
 		mockMvc.perform(
-						patch("/auth/me")
+						put("/auth/me")
 								.contentType(MediaType.APPLICATION_JSON)
 								.content(
 										"""
